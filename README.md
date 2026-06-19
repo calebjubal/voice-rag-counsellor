@@ -65,6 +65,49 @@ defaults to `http://localhost:8080`, except the Android emulator which uses
 flutter run --dart-define=TOKEN_SERVER_URL=http://192.168.1.50:8080
 ```
 
+## LiveKit Flutter SDK (forked from source)
+
+The app depends on a **fork** of the LiveKit Flutter SDK —
+[calebjubal/client-sdk-flutter](https://github.com/calebjubal/client-sdk-flutter)
+(tracks upstream `main`, currently slightly ahead of the published `2.8.0`) —
+instead of the pub.dev `livekit_client`. It is wired as a **git dependency** in
+[college_counsellor_ai/pubspec.yaml](college_counsellor_ai/pubspec.yaml):
+
+```yaml
+livekit_client:
+  git:
+    url: https://github.com/calebjubal/client-sdk-flutter.git
+    ref: main
+```
+
+`flutter pub get` clones the fork and records the exact commit in `pubspec.lock`,
+so builds stay reproducible. A Flutter SDK package has **no separate build step**:
+its Dart is compiled with the app, and its native code is built by each platform's
+plugin during the host app's build. To run the SDK on its own, use its bundled
+`example/` app.
+
+**To modify the SDK locally**, clone the fork beside this repo and switch to a
+path dependency so edits take effect immediately:
+
+```bash
+git clone https://github.com/calebjubal/client-sdk-flutter.git
+# then in college_counsellor_ai/pubspec.yaml replace the git dependency with:
+#   livekit_client:
+#     path: ../client-sdk-flutter
+cd college_counsellor_ai && flutter pub get
+```
+
+The SDK is a single package (not a melos monorepo) and ships generated
+`*.g.dart` files, so consuming it needs no codegen. Only if you edit its
+`@JsonSerializable` models do you regenerate them inside the SDK:
+
+```bash
+cd client-sdk-flutter && dart pub get && dart run build_runner build
+```
+
+Switching to the fork is independent of the Windows build note below — that hook
+comes from `path_provider_foundation`, not from the LiveKit SDK.
+
 ## Tests
 
 ```bash
@@ -73,24 +116,23 @@ uv run ruff check src tests
 cd college_counsellor_ai && flutter analyze && flutter test
 ```
 
-## ⚠️ Known issue: running Flutter on Windows paths that contain a space
+## Note: Windows builds with a space in your path (handled)
 
-`livekit_client` depends on `flutter_webrtc`, which pulls in the `objective_c`
-package. Its **native-assets build hook** is invoked by Flutter without quoting
-the path, so on a Windows username containing a space (e.g.
-`C:\Users\Caleb Chandrasekar\...`) `flutter run/build/test` fails with
-`'C:\Users\Caleb' is not recognized as an internal or external command`. This is
-a Flutter toolchain limitation, **not** an app bug — `flutter analyze` passes
-cleanly. To run the app, use space-free paths for the SDK, the project, **and**
-the pub cache:
+`path_provider_foundation` 2.6.0+ ships an `objective_c` **native-assets build
+hook** that Flutter invokes without quoting the path, so on a Windows username
+containing a space (e.g. `C:\Users\Caleb Chandrasekar\...`) `flutter run/build`
+would fail with `'C:\Users\Caleb' is not recognized as an internal or external
+command`.
 
-```bash
-# Example remedy (one-time): install Flutter at C:\flutter, clone the repo under
-# C:\src\..., and set a space-free pub cache:
-setx PUB_CACHE C:\pubcache
-```
-
-macOS and Linux are unaffected.
+This is **handled** by a `dependency_overrides` entry in
+[college_counsellor_ai/pubspec.yaml](college_counsellor_ai/pubspec.yaml) pinning
+`path_provider_foundation` to `2.5.1` — the last method-channel version, before
+the FFI/`objective_c` migration. With that pin in place the app builds and runs
+on Windows out of the box (verified with `flutter build web`), including
+`flutter run -d chrome`. The pin only affects the darwin path_provider
+implementation, which this app does not use directly; you can drop it once the
+upstream Flutter toolchain quotes native-asset hook paths. macOS and Linux are
+unaffected either way.
 
 ---
 

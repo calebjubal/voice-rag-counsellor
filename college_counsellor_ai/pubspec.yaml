@@ -36,7 +36,15 @@ dependencies:
   cupertino_icons: ^1.0.8
 
   # LiveKit real-time SDK for the voice call.
-  livekit_client: ^2.0.0
+  # Using the forked client-sdk-flutter (tracks upstream main). pubspec.lock
+  # pins the exact commit, so builds stay reproducible. For local SDK
+  # development, clone the fork and switch this to a path dependency, e.g.:
+  #   livekit_client:
+  #     path: ../client-sdk-flutter
+  livekit_client:
+    git:
+      url: https://github.com/calebjubal/client-sdk-flutter.git
+      ref: main
   # Fetch a connection token from the dev token server.
   http: ^1.0.0
   # Request microphone permission on mobile platforms.
@@ -52,6 +60,15 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+
+# path_provider_foundation 2.6.0+ migrated to a native-assets build hook
+# (via the objective_c package), which Flutter invokes without quoting the
+# path and therefore fails on Windows paths containing a space. Pinning to the
+# last method-channel version removes that hook so the app builds/runs on
+# Windows (incl. `flutter run -d chrome`). It only affects the darwin
+# path_provider implementation, which this app doesn't use directly.
+dependency_overrides:
+  path_provider_foundation: 2.5.1
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

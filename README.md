@@ -1,3 +1,99 @@
+# 🎓 Voice RAG College Counsellor
+
+A voice-calling AI **admissions counsellor** ("Ava" for the fictional *Meridian
+University*) built with **LiveKit Agents (Python)** and a **Flutter** frontend.
+The agent answers general admissions questions and is **grounded** by RAG over a
+**static knowledge base** — it never invents dates, fees, or requirements, and
+defers to the admissions office when it doesn't have an answer.
+
+> Tech stack: Python (LiveKit Agents) · Flutter (LiveKit client) · static-file RAG
+> (OpenAI embeddings + in-memory cosine search, with an offline keyword fallback).
+
+## Architecture
+
+```
+Flutter app  ──POST /getToken──►  Token server (FastAPI, src/token_server.py)
+   │                                  └─ mints a JWT with agent dispatch for "my-agent"
+   └── WebRTC (LIVEKIT_URL, token) ─► LiveKit Cloud room ─► dispatches the agent
+                                                              │
+   Agent (src/agent.py) ── search_knowledge_base tool ──► RAG (src/rag.py)
+                        ── convert_currency tool             └─ src/knowledge_base/*.md (static files)
+                                                             └─ OpenAI embeddings + NumPy cosine
+```
+
+See [docs/counsellor_design.md](docs/counsellor_design.md) for the full
+per-query handling playbook and design rationale.
+
+## Prerequisites
+
+- Python with [`uv`](https://docs.astral.sh/uv/), and (for the frontend) the Flutter SDK.
+- A LiveKit Cloud project and an OpenAI API key. Copy `.env.example` to `.env.local` and fill in:
+  - `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`
+  - `OPENAI_API_KEY` — used for RAG embeddings (without it, RAG falls back to offline keyword search)
+
+## Run it (three processes)
+
+```bash
+# 0) Install Python deps
+uv sync
+
+# 1) Token server (terminal 1) — mints tokens for the Flutter app on :8080
+uv run python src/token_server.py
+
+# 2) Agent worker (terminal 2)
+uv run python src/agent.py dev
+
+# 3) Flutter app (terminal 3)
+cd college_counsellor_ai
+flutter pub get
+flutter run            # pick a device: chrome, windows, an Android emulator, etc.
+```
+
+Then tap **Start call** and talk to Ava. Try: *"When is the regular decision
+deadline?"*, *"How much is tuition in euros?"*, *"What scholarships are there?"*,
+or something off-topic to see her decline rather than guess.
+
+To talk to the agent without the frontend: `uv run python src/agent.py console`.
+
+### Talking to the token server from a device
+
+`AppConfig` in [lib/src/config.dart](college_counsellor_ai/lib/src/config.dart)
+defaults to `http://localhost:8080`, except the Android emulator which uses
+`http://10.0.2.2:8080`. For a physical device, point it at your machine's LAN IP:
+
+```bash
+flutter run --dart-define=TOKEN_SERVER_URL=http://192.168.1.50:8080
+```
+
+## Tests
+
+```bash
+uv run pytest            # RAG retrieval + agent behavior (grounding, tool routing, currency)
+uv run ruff check src tests
+cd college_counsellor_ai && flutter analyze && flutter test
+```
+
+## ⚠️ Known issue: running Flutter on Windows paths that contain a space
+
+`livekit_client` depends on `flutter_webrtc`, which pulls in the `objective_c`
+package. Its **native-assets build hook** is invoked by Flutter without quoting
+the path, so on a Windows username containing a space (e.g.
+`C:\Users\Caleb Chandrasekar\...`) `flutter run/build/test` fails with
+`'C:\Users\Caleb' is not recognized as an internal or external command`. This is
+a Flutter toolchain limitation, **not** an app bug — `flutter analyze` passes
+cleanly. To run the app, use space-free paths for the SDK, the project, **and**
+the pub cache:
+
+```bash
+# Example remedy (one-time): install Flutter at C:\flutter, clone the repo under
+# C:\src\..., and set a space-free pub cache:
+setx PUB_CACHE C:\pubcache
+```
+
+macOS and Linux are unaffected.
+
+---
+
 <a href="https://livekit.io/">
   <img src="./.github/assets/livekit-mark.png" alt="LiveKit logo" width="100" height="100">
 </a>

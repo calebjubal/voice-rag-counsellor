@@ -1,0 +1,277 @@
+"""In-memory RAG over the static knowledge base.
+
+The knowledge base lives as Markdown files in ``src/knowledge_base/``. At build
+time each file is split into chunks (one per ``##`` section) and each chunk is
+embedded with OpenAI ``text-embedding-3-small``. Retrieval is a cosine-similarity
+search over an in-memory NumPy matrix, so no external vector database is needed
+(this is the "static files" RAG approach).
+
+If ``OPENAI_API_KEY`` is not available, the knowledge base transparently falls
+back to an offline keyword (token-overlap) search so the agent still works
+without network access.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+logger = logging.getLogger("rag")
+
+EMBEDDING_MODEL = "text-embedding-3-small"
+DEFAULT_KB_DIR = Path(__file__).parent / "knowledge_base"
+
+# Minimum cosine similarity for an embedded chunk to count as relevant. Below
+# this, search returns nothing, which makes the agent say it doesn't have the
+# information rather than answering from a weak match.
+RELEVANCE_THRESHOLD = 0.30
+# In keyword fallback mode, require at least this many overlapping query words.
+KEYWORD_MIN_OVERLAP = 1
+
+# Sentinel returned to the LLM when nothing relevant is found. The instructions
+# tell the agent to treat this as "I don't have that" and defer to the office.
+NO_RESULTS = (
+    "NO_RESULTS: The knowledge base has no information matching this query. "
+    "Tell the student you don't have that specific detail and offer to connect "
+    "them with the admissions office."
+)
+
+_STOPWORDS = {
+    "the",
+    "a",
+    "an",
+    "and",
+    "or",
+    "of",
+    "to",
+    "in",
+    "is",
+    "are",
+    "for",
+    "on",
+    "at",
+    "by",
+    "with",
+    "be",
+    "as",
+    "it",
+    "that",
+    "this",
+    "these",
+    "those",
+    "you",
+    "your",
+    "i",
+    "do",
+    "does",
+    "did",
+    "can",
+    "could",
+    "would",
+    "should",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "how",
+    "why",
+    "much",
+    "many",
+    "my",
+    "me",
+    "if",
+    "from",
+    "about",
+    "into",
+    "there",
+    "their",
+    "they",
+    "we",
+    "our",
+    "will",
+    "have",
+    "has",
+    "had",
+    "was",
+    "were",
+    "been",
+    "but",
+    "not",
+    "no",
+}
+
+
+@dataclass
+class Chunk:
+    """A single retrievable passage from the knowledge base."""
+
+    text: str  # the section body
+    source: str  # filename, e.g. "tuition_and_fees.md"
+    title: str  # "Doc Title: Section heading"
+
+    def embed_text(self) -> str:
+        """Text used for embedding/keyword indexing (title improves matching)."""
+        return f"{self.title}\n{self.text}"
+
+
+@dataclass
+class SearchResult:
+    chunk: Chunk
+    score: float
+
+
+def load_chunks(docs_dir: Path | str = DEFAULT_KB_DIR) -> list[Chunk]:
+    """Load and chunk every Markdown file in ``docs_dir`` by ``##`` heading."""
+    docs_dir = Path(docs_dir)
+    chunks: list[Chunk] = []
+    for path in sorted(docs_dir.glob("*.md")):
+        doc_title, sections = _split_markdown(path.read_text(encoding="utf-8"))
+        for heading, body in sections:
+            body = body.strip()
+            if not body:
+                continue
+            title = f"{doc_title}: {heading}" if heading else doc_title
+            chunks.append(Chunk(text=body, source=path.name, title=title))
+    if not chunks:
+        raise RuntimeError(f"No knowledge base chunks found in {docs_dir}")
+    logger.info("Loaded %d knowledge base chunks from %s", len(chunks), docs_dir)
+    return chunks
+
+
+def _split_markdown(raw: str) -> tuple[str, list[tuple[str, str]]]:
+    """Return ``(doc_title, [(section_heading, section_body), ...])``."""
+    doc_title = ""
+    sections: list[tuple[str, str]] = []
+    heading = ""
+    lines: list[str] = []
+    for line in raw.splitlines():
+        if line.startswith("## "):
+            if lines:
+                sections.append((heading, "\n".join(lines)))
+            heading = line[3:].strip()
+            lines = []
+        elif line.startswith("# "):
+            doc_title = line[2:].strip()
+        else:
+            lines.append(line)
+    if lines:
+        sections.append((heading, "\n".join(lines)))
+    return doc_title, sections
+
+
+def _tokenize(text: str) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    return {w for w in words if len(w) > 1 and w not in _STOPWORDS}
+
+
+def _normalize(matrix: np.ndarray) -> np.ndarray:
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    return matrix / norms
+
+
+class KnowledgeBase:
+    """In-memory retriever. Use :meth:`build_sync` to construct one."""
+
+    def __init__(
+        self,
+        chunks: list[Chunk],
+        embeddings: np.ndarray | None = None,
+    ) -> None:
+        self.chunks = chunks
+        self._embeddings = embeddings
+        self.mode = "embeddings" if embeddings is not None else "keyword"
+        self._keyword_index = (
+            [_tokenize(ch.embed_text()) for ch in chunks] if embeddings is None else []
+        )
+
+    @classmethod
+    def build_sync(cls, docs_dir: Path | str = DEFAULT_KB_DIR) -> KnowledgeBase:
+        """Build the knowledge base. Synchronous: call from prewarm or tests.
+
+        Uses OpenAI embeddings when ``OPENAI_API_KEY`` is set, otherwise falls
+        back to offline keyword search.
+        """
+        chunks = load_chunks(docs_dir)
+        if os.environ.get("OPENAI_API_KEY"):
+            try:
+                vectors = _embed_texts_sync([c.embed_text() for c in chunks])
+                matrix = _normalize(np.asarray(vectors, dtype=np.float32))
+                logger.info(
+                    "Knowledge base ready: %d chunks, embeddings mode", len(chunks)
+                )
+                return cls(chunks, matrix)
+            except Exception as exc:  # degrade gracefully to keyword search
+                logger.warning(
+                    "Embedding build failed (%s); using keyword fallback", exc
+                )
+        else:
+            logger.warning("OPENAI_API_KEY not set; using keyword search fallback")
+        return cls(chunks, None)
+
+    def search_vector(
+        self, query_vec: list[float], top_k: int = 4
+    ) -> list[SearchResult]:
+        if self._embeddings is None:
+            raise RuntimeError("search_vector requires embeddings mode")
+        q = np.asarray(query_vec, dtype=np.float32)
+        norm = np.linalg.norm(q)
+        if norm > 0:
+            q = q / norm
+        scores = self._embeddings @ q
+        order = np.argsort(-scores)[:top_k]
+        return [
+            SearchResult(self.chunks[i], float(scores[i]))
+            for i in order
+            if scores[i] >= RELEVANCE_THRESHOLD
+        ]
+
+    def search_text(self, query: str, top_k: int = 4) -> list[SearchResult]:
+        q_tokens = _tokenize(query)
+        if not q_tokens:
+            return []
+        scored: list[SearchResult] = []
+        for chunk, tokens in zip(self.chunks, self._keyword_index):
+            overlap = len(q_tokens & tokens)
+            if overlap >= KEYWORD_MIN_OVERLAP:
+                scored.append(SearchResult(chunk, float(overlap)))
+        scored.sort(key=lambda r: r.score, reverse=True)
+        return scored[:top_k]
+
+
+def _embed_texts_sync(texts: list[str]) -> list[list[float]]:
+    from openai import OpenAI
+
+    client = OpenAI()
+    resp = client.embeddings.create(model=EMBEDDING_MODEL, input=texts)
+    return [item.embedding for item in resp.data]
+
+
+async def embed_query(text: str) -> list[float]:
+    """Embed a single query string. Async so it doesn't block the audio loop."""
+    from openai import AsyncOpenAI
+
+    async with AsyncOpenAI() as client:
+        resp = await client.embeddings.create(model=EMBEDDING_MODEL, input=[text])
+    return resp.data[0].embedding
+
+
+async def retrieve(kb: KnowledgeBase, query: str, top_k: int = 4) -> list[SearchResult]:
+    """Retrieve the most relevant chunks for ``query`` (handles both modes)."""
+    if kb.mode == "embeddings":
+        vector = await embed_query(query)
+        return kb.search_vector(vector, top_k)
+    return kb.search_text(query, top_k)
+
+
+def format_results(results: list[SearchResult]) -> str:
+    """Format retrieved chunks for the LLM, or the NO_RESULTS sentinel."""
+    if not results:
+        return NO_RESULTS
+    return "\n\n".join(f"[{r.chunk.title}]\n{r.chunk.text}" for r in results)

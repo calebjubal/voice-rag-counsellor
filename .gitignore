@@ -11,6 +11,10 @@ KMS
 .pytest_cache
 .ruff_cache
 
+# JVM / native crash dumps (e.g. from Flutter/Gradle/Android tooling)
+hs_err_pid*.log
+replay_pid*.log
+
 # Claude Code
 .claude/settings.local.json
 .claude/worktrees/

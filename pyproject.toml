@@ -9,9 +9,16 @@ description = "Simple voice AI assistant built with LiveKit Agents for Python"
 requires-python = ">=3.10, <3.15"
 
 dependencies = [
-    "livekit-agents>=1.6.1",
+    "livekit-agents[openai]>=1.6.1",
     "livekit-plugins-ai-coustics~=0.2",
+    "livekit-api>=1.0",
     "python-dotenv",
+    # RAG: in-memory semantic retrieval over static knowledge files
+    "numpy>=1.26",
+    "openai>=1.40",
+    # Dev token server for the Flutter frontend
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
 ]
 
 [dependency-groups]

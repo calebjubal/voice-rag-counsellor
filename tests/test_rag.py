@@ -55,3 +55,25 @@ async def test_offtopic_query_returns_nothing(kb: rag.KnowledgeBase) -> None:
 
 def test_format_results_sentinel_on_empty() -> None:
     assert rag.format_results([]).startswith("NO_RESULTS")
+
+
+@pytest.mark.parametrize(
+    ("question", "source"),
+    [
+        ("How much is tuition?", "tuition_and_fees.md"),
+        ("What scholarships are there?", "financial_aid_and_scholarships.md"),
+        ("When is the regular decision deadline?", "deadlines_and_key_dates.md"),
+        ("Is there an application fee waiver?", "application_fee_and_waivers.md"),
+        ("How do I book a campus visit?", "campus_visits_and_contact.md"),
+    ],
+)
+def test_keyword_search_ranks_the_right_file_first(question: str, source: str) -> None:
+    results = rag.KnowledgeBase(rag.load_chunks()).search_text(question)
+    assert results[0].chunk.source == source
+
+
+@pytest.mark.parametrize(
+    "question", ["Can I bring my dog to campus?", "Who won the cricket match?"]
+)
+def test_keyword_search_refuses_off_topic_questions(question: str) -> None:
+    assert rag.KnowledgeBase(rag.load_chunks()).search_text(question) == []

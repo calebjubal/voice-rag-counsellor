@@ -14,6 +14,7 @@ without network access.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -30,8 +31,9 @@ DEFAULT_KB_DIR = Path(__file__).parent / "knowledge_base"
 # this, search returns nothing, which makes the agent say it doesn't have the
 # information rather than answering from a weak match.
 RELEVANCE_THRESHOLD = 0.30
-# In keyword fallback mode, require at least this many overlapping query words.
-KEYWORD_MIN_OVERLAP = 1
+# In keyword fallback mode, a chunk must cover at least this share of the query's
+# informative words. Rare words count for more than common ones.
+KEYWORD_MIN_COVERAGE = 0.5
 
 # Sentinel returned to the LLM when nothing relevant is found. The instructions
 # tell the agent to treat this as "I don't have that" and defer to the office.
@@ -167,7 +169,11 @@ def _split_markdown(raw: str) -> tuple[str, list[tuple[str, str]]]:
 
 def _tokenize(text: str) -> set[str]:
     words = re.findall(r"[a-z0-9]+", text.lower())
-    return {w for w in words if len(w) > 1 and w not in _STOPWORDS}
+    words = [w for w in words if len(w) > 1 and w not in _STOPWORDS]
+    # Light plural handling, so "scholarships" matches "scholarship".
+    return {
+        w[:-1] if len(w) > 3 and w[-1] == "s" and w[-2] != "s" else w for w in words
+    }
 
 
 def _normalize(matrix: np.ndarray) -> np.ndarray:
@@ -188,7 +194,9 @@ class KnowledgeBase:
         self._embeddings = embeddings
         self.mode = "embeddings" if embeddings is not None else "keyword"
         self._keyword_index = (
-            [_tokenize(ch.embed_text()) for ch in chunks] if embeddings is None else []
+            [(_tokenize(ch.embed_text()), _tokenize(ch.title)) for ch in chunks]
+            if embeddings is None
+            else []
         )
 
     @classmethod
@@ -236,11 +244,20 @@ class KnowledgeBase:
         q_tokens = _tokenize(query)
         if not q_tokens:
             return []
+        total = len(self._keyword_index)
+        weights = {}
+        for word in q_tokens:
+            seen_in = sum(word in tokens for tokens, _ in self._keyword_index)
+            weights[word] = math.log((total + 1) / (seen_in + 0.5))
+        needed = KEYWORD_MIN_COVERAGE * sum(weights.values())
+
         scored: list[SearchResult] = []
-        for chunk, tokens in zip(self.chunks, self._keyword_index):
-            overlap = len(q_tokens & tokens)
-            if overlap >= KEYWORD_MIN_OVERLAP:
-                scored.append(SearchResult(chunk, float(overlap)))
+        for chunk, (tokens, title) in zip(self.chunks, self._keyword_index):
+            covered = sum(weights[w] for w in q_tokens & tokens)
+            if covered > 0 and covered >= needed:
+                # A word in the heading is a strong sign the section is about it.
+                bonus = sum(weights[w] for w in q_tokens & title)
+                scored.append(SearchResult(chunk, covered + bonus))
         scored.sort(key=lambda r: r.score, reverse=True)
         return scored[:top_k]
 

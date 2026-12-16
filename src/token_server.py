@@ -18,7 +18,7 @@ import uuid
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from livekit import api
 from pydantic import BaseModel
@@ -58,8 +58,9 @@ class TokenResponse(BaseModel):
 def _require_env(name: str) -> str:
     value = os.environ.get(name)
     if not value:
-        raise RuntimeError(
-            f"{name} is not set. Copy .env.example to .env.local and fill it in."
+        raise HTTPException(
+            status_code=503,
+            detail=f"{name} is not set. Copy .env.example to .env.local and fill it in.",
         )
     return value
 

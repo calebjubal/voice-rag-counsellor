@@ -3,8 +3,8 @@
 A voice-calling AI **admissions counsellor** ("Ava" for the fictional *Meridian
 University*) built with **LiveKit Agents (Python)** and a **Flutter** frontend.
 The agent answers general admissions questions and is **grounded** by RAG over a
-**static knowledge base** — it never invents dates, fees, or requirements, and
-defers to the admissions office when it doesn't have an answer.
+**static knowledge base** — it is told to look facts up rather than guess, and to
+point callers to the admissions office when it doesn't have an answer.
 
 > Tech stack: Python (LiveKit Agents) · Flutter (LiveKit client) · static-file RAG
 > (OpenAI embeddings + in-memory cosine search, with an offline keyword fallback).
@@ -29,9 +29,19 @@ per-query handling playbook and design rationale.
 - Python with [`uv`](https://docs.astral.sh/uv/), and (for the frontend) the Flutter SDK.
 - A LiveKit Cloud project and an OpenAI API key. Copy `.env.example` to `.env.local` and fill in:
   - `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`
-  - `OPENAI_API_KEY` — used for RAG embeddings (without it, RAG falls back to offline keyword search)
+  - `OPENAI_API_KEY` — optional, used for RAG embeddings (without it, or if OpenAI stops responding mid-call, search uses offline keywords)
 
-## Run it (three processes)
+## Quickest demo (no phone app)
+
+```bash
+uv sync
+uv run python src/agent.py console          # talk to Ava through your microphone
+uv run python src/agent.py console --text   # or type to her
+```
+
+This needs only the three `LIVEKIT_*` values. LiveKit runs the speech and language models.
+
+## Run it with the app (three processes)
 
 ```bash
 # 0) Install Python deps
@@ -53,8 +63,6 @@ Then tap **Start call** and talk to Ava. Try: *"When is the regular decision
 deadline?"*, *"How much is tuition in euros?"*, *"What scholarships are there?"*,
 or something off-topic to see her decline rather than guess.
 
-To talk to the agent without the frontend: `uv run python src/agent.py console`.
-
 ### Talking to the token server from a device
 
 `AppConfig` in [lib/src/config.dart](college_counsellor_ai/lib/src/config.dart)
@@ -65,54 +73,10 @@ defaults to `http://localhost:8080`, except the Android emulator which uses
 flutter run --dart-define=TOKEN_SERVER_URL=http://192.168.1.50:8080
 ```
 
-## LiveKit Flutter SDK (forked from source)
-
-The app depends on a **fork** of the LiveKit Flutter SDK —
-[calebjubal/client-sdk-flutter](https://github.com/calebjubal/client-sdk-flutter)
-(tracks upstream `main`, currently slightly ahead of the published `2.8.0`) —
-instead of the pub.dev `livekit_client`. It is wired as a **git dependency** in
-[college_counsellor_ai/pubspec.yaml](college_counsellor_ai/pubspec.yaml):
-
-```yaml
-livekit_client:
-  git:
-    url: https://github.com/calebjubal/client-sdk-flutter.git
-    ref: main
-```
-
-`flutter pub get` clones the fork and records the exact commit in `pubspec.lock`,
-so builds stay reproducible. A Flutter SDK package has **no separate build step**:
-its Dart is compiled with the app, and its native code is built by each platform's
-plugin during the host app's build. To run the SDK on its own, use its bundled
-`example/` app.
-
-**To modify the SDK locally**, clone the fork beside this repo and switch to a
-path dependency so edits take effect immediately:
-
-```bash
-git clone https://github.com/calebjubal/client-sdk-flutter.git
-# then in college_counsellor_ai/pubspec.yaml replace the git dependency with:
-#   livekit_client:
-#     path: ../client-sdk-flutter
-cd college_counsellor_ai && flutter pub get
-```
-
-The SDK is a single package (not a melos monorepo) and ships generated
-`*.g.dart` files, so consuming it needs no codegen. Only if you edit its
-`@JsonSerializable` models do you regenerate them inside the SDK:
-
-```bash
-cd client-sdk-flutter && dart pub get && dart run build_runner build
-```
-
-Switching to the fork is independent of the Windows build note below — that hook
-comes from `path_provider_foundation`, not from the LiveKit SDK.
-
 ## Tests
 
 ```bash
-uv run pytest tests/test_rag.py   # retrieval only, no keys needed
-uv run pytest                     # also agent behavior; needs LiveKit credentials
+uv run pytest                     # tests that need LiveKit credentials are skipped without them
 uv run ruff check src tests
 cd college_counsellor_ai && flutter analyze && flutter test
 ```

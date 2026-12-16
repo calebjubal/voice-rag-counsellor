@@ -14,6 +14,7 @@ from livekit.agents import (
     cli,
     function_tool,
     inference,
+    llm,
     room_io,
 )
 from livekit.plugins import ai_coustics
@@ -50,12 +51,14 @@ USD_RATES: dict[str, float] = {
 
 
 class Assistant(Agent):
-    def __init__(self, kb: KnowledgeBase | None = None) -> None:
+    def __init__(
+        self, kb: KnowledgeBase | None = None, model: llm.LLM | None = None
+    ) -> None:
         self._kb = kb
         super().__init__(
             # A Large Language Model (LLM) is your agent's brain, processing user input and generating a response
             # See all available models at https://docs.livekit.io/agents/models/llm/
-            llm=inference.LLM(model="openai/gpt-5.2-chat-latest"),
+            llm=model or inference.LLM(model="openai/gpt-5.2-chat-latest"),
             instructions=textwrap.dedent(
                 """\
                 You are Ava, a warm and knowledgeable admissions counsellor for Meridian University.

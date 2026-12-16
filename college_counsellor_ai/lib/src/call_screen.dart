@@ -59,20 +59,26 @@ class _CallScreenState extends State<CallScreen> {
 
       final room = Room();
       final listener = room.createListener();
+      // Keep these before connecting, so a failure part-way still ends the call.
+      _room = room;
+      _listener = listener;
       _bindEvents(room, listener);
 
       await room.connect(details.serverUrl, details.token);
       await room.localParticipant?.setMicrophoneEnabled(true);
 
+      if (!mounted) {
+        await _teardown();
+        return;
+      }
       setState(() {
-        _room = room;
-        _listener = listener;
         _micEnabled = true;
         _state = CallState.connected;
       });
       _refreshAgent();
     } catch (e) {
       await _teardown();
+      if (!mounted) return;
       setState(() {
         _state = CallState.error;
         _error = e.toString();

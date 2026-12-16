@@ -1,3 +1,4 @@
+import os
 import textwrap
 
 import pytest
@@ -5,6 +6,11 @@ from livekit.agents import AgentSession, inference, llm, mock_tools
 
 import rag
 from agent import Assistant
+
+pytestmark = pytest.mark.skipif(
+    not (os.environ.get("LIVEKIT_API_KEY") and os.environ.get("LIVEKIT_API_SECRET")),
+    reason="needs LiveKit credentials in .env.local",
+)
 
 
 def _judge_llm() -> llm.LLM:

@@ -25,6 +25,10 @@ import numpy as np
 logger = logging.getLogger("rag")
 
 EMBEDDING_MODEL = "text-embedding-3-small"
+# LiveKit kills a worker that takes over 10 seconds to start, and a caller won't
+# wait long mid-conversation. Past these limits, keyword search takes over.
+BUILD_TIMEOUT = 6.0
+QUERY_TIMEOUT = 3.0
 DEFAULT_KB_DIR = Path(__file__).parent / "knowledge_base"
 
 # Minimum cosine similarity for an embedded chunk to count as relevant. Below
@@ -109,6 +113,16 @@ _STOPWORDS = {
 }
 
 
+# Words callers use that the knowledge base spells differently.
+_SYNONYMS = {
+    "waive": "waiver",
+    "waived": "waiver",
+    "hostel": "housing",
+    "dorm": "housing",
+    "accommodation": "housing",
+}
+
+
 @dataclass
 class Chunk:
     """A single retrievable passage from the knowledge base."""
@@ -171,9 +185,10 @@ def _tokenize(text: str) -> set[str]:
     words = re.findall(r"[a-z0-9]+", text.lower())
     words = [w for w in words if len(w) > 1 and w not in _STOPWORDS]
     # Light plural handling, so "scholarships" matches "scholarship".
-    return {
+    words = [
         w[:-1] if len(w) > 3 and w[-1] == "s" and w[-2] != "s" else w for w in words
-    }
+    ]
+    return {_SYNONYMS.get(w, w) for w in words}
 
 
 def _normalize(matrix: np.ndarray) -> np.ndarray:
@@ -193,11 +208,10 @@ class KnowledgeBase:
         self.chunks = chunks
         self._embeddings = embeddings
         self.mode = "embeddings" if embeddings is not None else "keyword"
-        self._keyword_index = (
-            [(_tokenize(ch.embed_text()), _tokenize(ch.title)) for ch in chunks]
-            if embeddings is None
-            else []
-        )
+        # Built in both modes, so a call can continue if OpenAI stops responding.
+        self._keyword_index = [
+            (_tokenize(ch.embed_text()), _tokenize(ch.title)) for ch in chunks
+        ]
 
     @classmethod
     def build_sync(cls, docs_dir: Path | str = DEFAULT_KB_DIR) -> KnowledgeBase:
@@ -265,7 +279,7 @@ class KnowledgeBase:
 def _embed_texts_sync(texts: list[str]) -> list[list[float]]:
     from openai import OpenAI
 
-    client = OpenAI()
+    client = OpenAI(timeout=BUILD_TIMEOUT, max_retries=0)
     resp = client.embeddings.create(model=EMBEDDING_MODEL, input=texts)
     return [item.embedding for item in resp.data]
 
@@ -274,7 +288,7 @@ async def embed_query(text: str) -> list[float]:
     """Embed a single query string. Async so it doesn't block the audio loop."""
     from openai import AsyncOpenAI
 
-    async with AsyncOpenAI() as client:
+    async with AsyncOpenAI(timeout=QUERY_TIMEOUT, max_retries=0) as client:
         resp = await client.embeddings.create(model=EMBEDDING_MODEL, input=[text])
     return resp.data[0].embedding
 
@@ -282,8 +296,12 @@ async def embed_query(text: str) -> list[float]:
 async def retrieve(kb: KnowledgeBase, query: str, top_k: int = 4) -> list[SearchResult]:
     """Retrieve the most relevant chunks for ``query`` (handles both modes)."""
     if kb.mode == "embeddings":
-        vector = await embed_query(query)
-        return kb.search_vector(vector, top_k)
+        try:
+            vector = await embed_query(query)
+        except Exception as exc:
+            logger.warning("Query embedding failed (%s); using keyword search", exc)
+        else:
+            return kb.search_vector(vector, top_k)
     return kb.search_text(query, top_k)
 
 

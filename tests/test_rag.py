@@ -65,6 +65,8 @@ def test_format_results_sentinel_on_empty() -> None:
         ("When is the regular decision deadline?", "deadlines_and_key_dates.md"),
         ("Is there an application fee waiver?", "application_fee_and_waivers.md"),
         ("How do I book a campus visit?", "campus_visits_and_contact.md"),
+        ("Can the fee be waived?", "application_fee_and_waivers.md"),
+        ("What are the hostel fees?", "tuition_and_fees.md"),
     ],
 )
 def test_keyword_search_ranks_the_right_file_first(question: str, source: str) -> None:

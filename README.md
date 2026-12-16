@@ -3,8 +3,8 @@
 A voice-calling AI **admissions counsellor** ("Ava" for the fictional *Meridian
 University*) built with **LiveKit Agents (Python)** and a **Flutter** frontend.
 The agent answers general admissions questions and is **grounded** by RAG over a
-**static knowledge base** — it never invents dates, fees, or requirements, and
-defers to the admissions office when it doesn't have an answer.
+**static knowledge base** — it is told to look facts up rather than guess, and to
+point callers to the admissions office when it doesn't have an answer.
 
 > Tech stack: Python (LiveKit Agents) · Flutter (LiveKit client) · static-file RAG
 > (OpenAI embeddings + in-memory cosine search, with an offline keyword fallback).
@@ -29,9 +29,19 @@ per-query handling playbook and design rationale.
 - Python with [`uv`](https://docs.astral.sh/uv/), and (for the frontend) the Flutter SDK.
 - A LiveKit Cloud project and an OpenAI API key. Copy `.env.example` to `.env.local` and fill in:
   - `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`
-  - `OPENAI_API_KEY` — used for RAG embeddings (without it, RAG falls back to offline keyword search)
+  - `OPENAI_API_KEY` — optional, used for RAG embeddings (without it, or if OpenAI stops responding mid-call, search uses offline keywords)
 
-## Run it (three processes)
+## Quickest demo (no phone app)
+
+```bash
+uv sync
+uv run python src/agent.py console          # talk to Ava through your microphone
+uv run python src/agent.py console --text   # or type to her
+```
+
+This needs only the three `LIVEKIT_*` values. LiveKit runs the speech and language models.
+
+## Run it with the app (three processes)
 
 ```bash
 # 0) Install Python deps
@@ -52,8 +62,6 @@ flutter run            # pick a device: chrome, windows, an Android emulator, et
 Then tap **Start call** and talk to Ava. Try: *"When is the regular decision
 deadline?"*, *"How much is tuition in euros?"*, *"What scholarships are there?"*,
 or something off-topic to see her decline rather than guess.
-
-To talk to the agent without the frontend: `uv run python src/agent.py console`.
 
 ### Talking to the token server from a device
 
@@ -111,8 +119,7 @@ comes from `path_provider_foundation`, not from the LiveKit SDK.
 ## Tests
 
 ```bash
-uv run pytest tests/test_rag.py   # retrieval only, no keys needed
-uv run pytest                     # also agent behavior; needs LiveKit credentials
+uv run pytest                     # tests that need LiveKit credentials are skipped without them
 uv run ruff check src tests
 cd college_counsellor_ai && flutter analyze && flutter test
 ```

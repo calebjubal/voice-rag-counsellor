@@ -48,8 +48,5 @@ jobs:
     - run: flutter test
     - run: flutter build web
 
-    - if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: lock
-        path: college_counsellor_ai/pubspec.lock
+    - run: cat pubspec.lock
+    - run: flutter build apk --debug

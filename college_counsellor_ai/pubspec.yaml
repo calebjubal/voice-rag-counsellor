@@ -36,15 +36,7 @@ dependencies:
   cupertino_icons: ^1.0.8
 
   # LiveKit real-time SDK for the voice call.
-  # Using the forked client-sdk-flutter (tracks upstream main). pubspec.lock
-  # pins the exact commit, so builds stay reproducible. For local SDK
-  # development, clone the fork and switch this to a path dependency, e.g.:
-  #   livekit_client:
-  #     path: ../client-sdk-flutter
-  livekit_client:
-    git:
-      url: https://github.com/calebjubal/client-sdk-flutter.git
-      ref: main
+  livekit_client: ^2.15.0
   # Fetch a connection token from the dev token server.
   http: ^1.0.0
   # Request microphone permission on mobile platforms.

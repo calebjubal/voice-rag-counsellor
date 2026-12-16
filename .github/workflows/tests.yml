@@ -47,3 +47,9 @@ jobs:
     - run: flutter analyze --no-fatal-infos
     - run: flutter test
     - run: flutter build web
+
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: lock
+        path: college_counsellor_ai/pubspec.lock

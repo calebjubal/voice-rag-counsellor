@@ -73,49 +73,6 @@ defaults to `http://localhost:8080`, except the Android emulator which uses
 flutter run --dart-define=TOKEN_SERVER_URL=http://192.168.1.50:8080
 ```
 
-## LiveKit Flutter SDK (forked from source)
-
-The app depends on a **fork** of the LiveKit Flutter SDK —
-[calebjubal/client-sdk-flutter](https://github.com/calebjubal/client-sdk-flutter)
-(tracks upstream `main`, currently slightly ahead of the published `2.8.0`) —
-instead of the pub.dev `livekit_client`. It is wired as a **git dependency** in
-[college_counsellor_ai/pubspec.yaml](college_counsellor_ai/pubspec.yaml):
-
-```yaml
-livekit_client:
-  git:
-    url: https://github.com/calebjubal/client-sdk-flutter.git
-    ref: main
-```
-
-`flutter pub get` clones the fork and records the exact commit in `pubspec.lock`,
-so builds stay reproducible. A Flutter SDK package has **no separate build step**:
-its Dart is compiled with the app, and its native code is built by each platform's
-plugin during the host app's build. To run the SDK on its own, use its bundled
-`example/` app.
-
-**To modify the SDK locally**, clone the fork beside this repo and switch to a
-path dependency so edits take effect immediately:
-
-```bash
-git clone https://github.com/calebjubal/client-sdk-flutter.git
-# then in college_counsellor_ai/pubspec.yaml replace the git dependency with:
-#   livekit_client:
-#     path: ../client-sdk-flutter
-cd college_counsellor_ai && flutter pub get
-```
-
-The SDK is a single package (not a melos monorepo) and ships generated
-`*.g.dart` files, so consuming it needs no codegen. Only if you edit its
-`@JsonSerializable` models do you regenerate them inside the SDK:
-
-```bash
-cd client-sdk-flutter && dart pub get && dart run build_runner build
-```
-
-Switching to the fork is independent of the Windows build note below — that hook
-comes from `path_provider_foundation`, not from the LiveKit SDK.
-
 ## Tests
 
 ```bash
